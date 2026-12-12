@@ -36,7 +36,7 @@ navegador
             └─ OpenRouter               embeddings, rerank e geração
 ```
 
-Localmente o TLS fica no Caddy. Em produção, no Traefik do Coolify. Não há GPU na máquina da aplicação. Não há chamada a `api.bncc.dev` em tempo de execução. Não há BNCC fictícia nem modelos simulados no caminho da requisição.
+Localmente o TLS fica no Caddy. Em produção, no proxy reverso do servidor. Não há GPU na máquina da aplicação. Não há chamada a `api.bncc.dev` em tempo de execução. Não há BNCC fictícia nem modelos simulados no caminho da requisição.
 
 A pesquisa simples junta busca lexical e vetorial (RRF) e, com chave configurada, passa pelo rerank. A conversa usa os mesmos trechos e cita as fontes. Códigos que não existem no recorte são recusados: o modelo não inventa identificador.
 
@@ -119,7 +119,7 @@ TalkBack, NVDA e VoiceOver são tarefa humana: [docs/a11y-manual.md](./docs/a11y
 
 ## Produção
 
-A instância pública corre no Coolify, a partir de [`docker-compose.coolify.yml`](./docker-compose.coolify.yml). Ingestão e embeddings do corpus acontecem fora da VM; produção restaura um dump e atende HTTP. Montagem: [docs/production.md](./docs/production.md).
+O Busca Base pode ser hospedado em qualquer servidor com Docker, com o overlay [`docker-compose.prod.yml`](./docker-compose.prod.yml) atrás de um proxy reverso. Ingestão e embeddings do corpus acontecem fora do servidor; produção restaura um dump e atende HTTP. Guia: [docs/production.md](./docs/production.md).
 
 ## Licença
 

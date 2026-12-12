@@ -1,10 +1,10 @@
 # Produção do Busca Base
 
-O Busca Base em produção é um recurso **Docker Compose** no Coolify já instalado numa CX23 Hetzner (2 vCPU partilhados, 4 GB RAM, ~38 GB de disco, IPv4 `46.225.211.244`). A mesma VM corre o Coolify e outros projetos. O preço da caixa está travado: rescale, rebuild ou mudança de localização perdem esse preço.
+Guia genérico para hospedar o Busca Base num servidor Linux próprio. Os exemplos usam `www.example.com`; troque pelo seu domínio.
 
-O ficheiro de composição é [`docker-compose.coolify.yml`](../docker-compose.coolify.yml). Não é o Compose local: em produção não há Caddy. O `coolify-proxy` (Traefik v3) já ocupa **80/443** e emite TLS. Toda a IA em consulta sai pela **OpenRouter**. Não há GPU nesta máquina.
+A produção usa o mesmo [`docker-compose.yml`](../docker-compose.yml) do ambiente local, com o overlay [`docker-compose.prod.yml`](../docker-compose.prod.yml). Toda a IA em consulta sai pela OpenRouter, então o servidor não precisa de GPU.
 
-Ingest e embeddings do corpus correm **fora da VM** (no notebook). Produção só restaura um dump Postgres e atende HTTP.
+Guarde fora do Git o que for específico da sua instalação: endereço do servidor, senhas, limites e anotações. A pasta `deploy.local/` já está no `.gitignore` para isso.
 
 ---
 
@@ -12,152 +12,134 @@ Ingest e embeddings do corpus correm **fora da VM** (no notebook). Produção s�
 
 ```
 Internet
-  └─ 46.225.211.244:80/443
-       └─ coolify-proxy (Traefik)
-            ├─ Host(www.buscabase.com.br) && PathPrefix(`/api`) → api:8000
-            └─ Host(www.buscabase.com.br) && PathPrefix(`/`)    → web:3000
-                 │
-                 ├─ web  ──API_INTERNAL_URL──► api:8000
-                 │                              │
-                 │                              ├─ postgres (pgvector/pg16)
-                 │                              └─ redis
-                 └─ outros projetos (outros Host())
+  └─ proxy reverso do servidor (80/443, TLS)
+       ├─ /api*  → 127.0.0.1:API_PORT → api:8000
+       └─ resto  → 127.0.0.1:WEB_PORT → web:3000
+                                         │
+                                         ├─ web ──API_INTERNAL_URL──► api:8000
+                                         └─ api ──► postgres (pgvector) e redis
 ```
 
-O dashboard Coolify escuta em `http://46.225.211.244:8000` (não publicar na internet). Postgres e Redis deste stack **não** têm porta no host.
+Postgres e Redis não têm porta no servidor. API e site escutam só em `127.0.0.1`.
 
-| Peça | O que é |
-|---|---|
-| Recurso Coolify | Projeto **Busca Base**, ambiente `production`, UUID `d12mpboc5vw4n0nhd60z8mru` |
-| Git | `rodrigohgpontes/buscabase`, branch `main`, build pack Docker Compose, ficheiro `docker-compose.coolify.yml` |
-| Serviços | `postgres`, `redis`, `api`, `web`. `backup` existe só como profile e não sobe no deploy |
-| Imagens | `pgvector/pgvector:pg16`, `redis:7-alpine`, Dockerfiles em `apps/api` e `apps/web` |
+## Requisitos
 
-Os nomes dos contentores Coolify levam o UUID do recurso, p.ex. `api-d12mpboc5vw4n0nhd60z8mru-…`. O Postgres **deste** recurso não é o `coolify-db` nem o Postgres one-click de outros projetos.
+- Docker com Compose v2.
+- Um proxy reverso com TLS (Caddy, Nginx ou Traefik).
+- Um domínio apontado para o servidor.
+- Uma chave da [OpenRouter](https://openrouter.ai/keys).
+- Cerca de 1 GB de RAM livre para tráfego baixo. Gere as imagens em outra máquina se o servidor for pequeno.
 
----
-
-## Por que Compose próprio, não Nixpacks nem Postgres one-click
-
-Outros projetos nesta VM usam Nixpacks + o PostgreSQL one-click do Coolify (`postgres:18-alpine`). Esse banco **não tem pgvector**. O Busca Base precisa de `vector` (3072 dimensões, HNSW) e de quatro processos com redes internas. Por isso é um segundo recurso Compose, com o seu próprio `pgvector/pgvector:pg16` e `init.sql`.
-
-`POSTGRES_HOST=postgres` resolve, no DNS Docker **deste** stack, para esse contentor. Não aponta para o banco de outro recurso nem para `coolify-db`.
+O Postgres precisa da extensão pgvector. A imagem `pgvector/pgvector:pg16` já a traz; um Postgres comum não serve.
 
 ---
 
-## Redes Docker e Traefik
+## Ambiente
 
-Coolify cria uma rede cujo nome é o UUID do recurso (`d12mpboc5vw4n0nhd60z8mru`) e liga o `coolify-proxy` a ela. O Compose declara ainda `internal` (Postgres, Redis, e o tráfego app→banco).
-
-Há uma rede partilhada chamada `coolify`, onde vivem o proxy, o `coolify-db` e outros projetos. **`api` e `web` não entram nessa rede.** Nela o hostname `postgres` é o Postgres do próprio Coolify. Se a API resolver `postgres` aí, as credenciais falham contra o banco errado (sem pgvector, sem o recorte).
-
-O Traefik, sem `traefik.docker.network`, escolhe uma das várias redes do contentor. Se escolher `internal` (onde o proxy não está), `GET /` fica em timeout enquanto `/api` ainda pode responder — o proxy alcançou a API por acaso na rede certa. O Compose fixa:
-
-```yaml
-labels:
-  - traefik.docker.network=d12mpboc5vw4n0nhd60z8mru
-```
-
-Hosts HTTP não colidem: cada projeto tem o seu `Host()`. O que colide é o **nome Docker** `postgres` na rede `coolify`.
-
----
-
-## Domínios, TLS e prefixo `/api`
-
-| Serviço | Regra Traefik | Porta do contentor |
-|---|---|---|
-| `web` | `Host(www.buscabase.com.br) && PathPrefix(/)` | 3000 |
-| `api` | `Host(www.buscabase.com.br) && PathPrefix(/api)` | 8000 |
-
-Coolify gera as labels. No domínio da API o formato que o Coolify entende é `https://www.buscabase.com.br:8000/api` (porta e path). `https://host/api:8000` é interpretado como path `/api:8000` e parte os routers.
-
-Para paths, o Coolify liga **Strip Prefix**. O FastAPI monta as rotas em `/api/…`. Sem o prefixo, o pedido chega como `/codigos/…` e dá 404. A API restaura o prefixo em middleware (`restore_stripped_api_prefix` em `apps/api/app/main.py`), de modo que tanto o healthcheck interno (`/api/health`) como o tráfego público (já sem `/api`) funcionam.
-
-O certificado Let's Encrypt exige um A **público** de `www.buscabase.com.br` → `46.225.211.244` (visível em `dig @8.8.8.8`). Sem isso o ACME devolve NXDOMAIN, o Traefik serve o certificado default, e falhas repetidas disparam rate limit da Let's Encrypt. Outros projetos no mesmo IP usam outros hostnames, cada um com o seu certificado.
-
-HTTP:80 redireciona para HTTPS. Firewall da cloud: 80 e 443 abertos; 22 e 8000 só no IP do operador; 5432 fechado.
-
----
-
-## Serviços e healthchecks
-
-**postgres** — `pgvector/pgvector:pg16`, user/db `buscabase`. O volume `postgres_data` guarda o recorte. A password no ambiente do contentor só vale no **primeiro** init do volume; depois disso `ALTER USER` (via `psql` no socket local, que não pede password) é o que alinha o role com o `POSTGRES_PASSWORD` da API. `DATABASE_URL` não se define à mão: o Compose monta a partir de `POSTGRES_*`.
-
-**redis** — cache HMAC das consultas (até 7 dias). Sem ele a app sobe, mas o cache some.
-
-**api** — FastAPI/uvicorn :8000. Healthcheck: `GET http://127.0.0.1:8000/api/health`. Esse handler lê a tabela `snapshots`. Banco vazio ou sem migrações → 500 → contentor `unhealthy` → o `web` (depends_on healthy) não arranca. O dump tem de estar restaurado para o deploy Compose completar; um restore a quente + restart da API também serve. No arranque a API corre `alembic upgrade head` (tabela `usage_events` e outras migrações aditivas).
-
-`/uso` (e `GET /api/uso`) só existe com `USO_PASSWORD` no ambiente do `api` e do `web`. No Coolify, no recurso Compose, acrescente:
-
-```
-USO_USER=uso
-USO_PASSWORD=<openssl rand -base64 24>
-```
-
-Redeploy. Não precisa rebuild da imagem. Abra `https://www.buscabase.com.br/uso` com o usuário `uso`. Sem a variável, a rota fica 404. A senha de produção não vai para o Git.
-
-**web** — SvelteKit adapter-node :3000. `PUBLIC_ORIGIN` e `API_INTERNAL_URL` entram no **build** da imagem. No browser `apiBase()` é `''` (mesmo origin `/api/…`); no SSR usa `API_INTERNAL_URL` (`http://api:8000`). O prerender em produção corre sem `catalog.json` (`handleUnseenRoutes: 'ignore'`); as páginas de habilidade/índice são SSR.
-
-Swap de 1 GB em `/swapfile` (a CX23 não traz swap). Coolify + outros projetos já ocupam ~2 GB; o Busca Base cabe em tráfego baixo. Build, restore ou pico nas duas apps podem OOM. Disco ~38 GB: `docker image prune` de vez em quando; dumps não ficam em `/tmp`.
-
----
-
-## Dados: ingest no notebook, dump na VM
-
-O corpus é o recorte `BNCC_DADOS_TAG` (hoje `dados-2026.07.1`). `make ingest` no notebook baixa o snapshot bncc-dados, aplica Alembic, carrega taxonomias/itens e pede embeddings à OpenRouter (`google/gemini-embedding-001`, 3072d). Produção **não** corre ingest: a VM não tem a chave para isso como caminho feliz, e o recorte cabe num dump.
-
-O dump é `pg_dump` gzip (~29 MB com vetores). Restaura-se no contentor Postgres **deste** recurso:
-
-```bash
-gunzip -c buscabase-latest.sql.gz | docker exec -i NOME_DO_POSTGRES \
-  psql -U buscabase -d buscabase
-```
-
-Não é o `coolify-db` nem o Postgres one-click de outro projeto. Recorte novo = ingest no notebook + dump novo + `DROP DATABASE` / `CREATE DATABASE` só neste banco. Schema major incompatível: não restaurar.
-
-Backup operacional: `pg_dump` deste Postgres, copiado para fora da VM. Backups one-click do Coolify noutros recursos **não** cobrem este volume.
-
----
-
-## Ambiente e modelos
-
-Os **nomes** das variáveis são os mesmos do `.env` local. Valores de produção (recurso Coolify):
+Copie `.env.example` para `.env` no servidor, com permissão `0600`. Os nomes são os mesmos do ambiente local.
 
 | Variável | Papel |
 |---|---|
-| `ORIGIN`, `PUBLIC_ORIGIN` | `https://www.buscabase.com.br` |
+| `ORIGIN`, `PUBLIC_ORIGIN` | `https://www.example.com` |
 | `API_INTERNAL_URL` | `http://api:8000` (SSR) |
-| `POSTGRES_*` | user/db `buscabase`, host `postgres`, password longa (volume já inicializado) |
-| `CACHE_HMAC_SECRET` | ≥32 caracteres; giro = só redeploy, o cache antigo expira |
-| `USO_USER` | usuário HTTP Basic de `/uso` (omissão: `uso`) |
-| `USO_PASSWORD` | senha de `/uso` e `/api/uso`; vazia = as rotas respondem 404 |
-| `OPENROUTER_API_KEY` | obrigatória em consulta (embed de query, rerank, geração) |
-| `EMBEDDING_API_KEY`, `RERANK_API_KEY`, `GENERATION_API_KEY` | vazias → cai na chave OpenRouter |
-| `PERGUNTAR_ENABLED` | `true`; `false` desliga só Perguntar, sem redeploy de dados |
-| `BNCC_DADOS_TAG` | recorte publicado (`dados-2026.07.1`) |
+| `IMAGE_TAG` | versão das imagens `buscabase-api` e `buscabase-web` |
+| `API_PORT`, `WEB_PORT` | portas em `127.0.0.1` (omissão: 8000 e 3000) |
+| `POSTGRES_PASSWORD` | senha longa; só vale na primeira criação do volume. Depois, mude com `ALTER USER` |
+| `CACHE_HMAC_SECRET` | 32 caracteres ou mais, por exemplo `openssl rand -hex 32` |
+| `USO_USER`, `USO_PASSWORD` | acesso a `/uso`; com a senha vazia, a rota responde 404 |
+| `OPENROUTER_API_KEY` | embeddings da consulta, rerank e geração |
+| `EMBEDDING_API_KEY`, `RERANK_API_KEY`, `GENERATION_API_KEY` | vazias: usam a chave da OpenRouter |
+| `PERGUNTAR_ENABLED` | `false` desliga só a conversa |
+| `BNCC_DADOS_TAG` | recorte publicado |
 
-Modelos (vêm no Compose; não se mudam em silêncio):
+Use letras e números nas senhas: `POSTGRES_PASSWORD` entra numa URL de conexão.
 
-| Uso | Modelo |
+| Uso | Modelo inicial |
 |---|---|
-| Embeddings (ingest local + query) | `google/gemini-embedding-001` (3072d) |
-| Rerank (Buscar e Perguntar) | `jina/jina-reranker-v3.5` |
-| Geração (Perguntar) | `deepseek/deepseek-v4-flash`, thinking desligado |
+| Embeddings | `google/gemini-embedding-001` (3072d) |
+| Rerank | `jina/jina-reranker-v3.5` |
+| Geração | `deepseek/deepseek-v4-flash`, thinking desligado |
 
-OpenRouter fora: Pesquisa por código e FTS continuam; some a semântica de query e o rerank. Sem Postgres o site para. `/api/health` expõe `"perguntar"`, recorte e `item_count`.
-
----
-
-## O que o site deve mostrar
-
-Com o recorte restaurado: home com Pesquisa por código, Pesquisa por filtros e Pesquisa simples abertos e Pesquisa conversacional fechada por omissão; título **Encontre o que você precisa na BNCC | Busca Base**; `/api/codigos/EF05MA03` devolve texto oficial; `/XYZ` → 400; `/EF05MA99` → 404; busca “frações no 5º ano” devolve itens; `/robots.txt` e `/sitemap.xml` existem; rodapé com recorte e aviso de que o site não é do MEC; nenhum resultado aponta para bncc.dev. Outros projetos no mesmo IP continuam a responder nos seus hostnames.
-
-`ORIGIN=https://www.buscabase.com.br make smoke` no notebook, quando o DNS público e o TLS já estiverem certos.
+Sem a OpenRouter, a pesquisa por código e a busca lexical continuam. Sem Postgres, o site para.
 
 ---
 
-## Limites e destino acoplado
+## Imagens
 
-Coolify, outros projetos e o Busca Base partilham IP, RAM e disco. OOM, disco cheio ou reboot afetam todos. Não reinstalar o Coolify nem recriar a CX23 por causa deste app. Rollback de código = redeploy do commit anterior no Coolify; rollback de dados = o dump. Não ingerir na VM.
+`PUBLIC_ORIGIN` entra no build do site, então gere a imagem com o domínio final:
 
-Uso alto de Perguntar: [high-usage.md](./high-usage.md).
+```bash
+export IMAGE_TAG=$(git rev-parse --short HEAD)
+export PUBLIC_ORIGIN=https://www.example.com
+docker compose -f docker-compose.yml -f docker-compose.prod.yml build api web
+docker save buscabase-api:$IMAGE_TAG buscabase-web:$IMAGE_TAG | gzip | ssh SERVIDOR 'gunzip | docker load'
+```
+
+No servidor ficam os dois ficheiros Compose, o `.env`, `infra/postgres/init.sql` e `scripts/backup.sh`, nos mesmos caminhos relativos.
+
+## Dados
+
+Faça a ingestão fora do servidor, com `make ingest` e `make extract-prose`. Depois gere um dump com `make backup` e restaure-o num banco vazio:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d postgres redis
+gunzip -c buscabase.sql.gz | docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+  exec -T postgres psql -v ON_ERROR_STOP=1 -U buscabase -d buscabase
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build api web
+```
+
+Restaure antes de subir a API: o healthcheck lê a tabela `snapshots`, e o site só arranca com a API saudável. A API aplica as migrações ao arrancar.
+
+## Proxy reverso
+
+Exemplo para Caddy, com as portas de omissão:
+
+```
+www.example.com {
+	encode gzip zstd
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	handle /api* {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+}
+
+example.com {
+	redir https://www.example.com{uri} permanent
+}
+```
+
+O proxy deve substituir o `X-Forwarded-For` enviado pelo visitante, porque o limite da conversa usa esse endereço. O Caddy já faz isso por omissão.
+
+---
+
+## Verificação
+
+```bash
+ORIGIN=https://www.example.com make smoke
+```
+
+`/api/health` mostra o recorte, o número de itens e se a conversa está ligada. `/api/codigos/EF05MA03` devolve o texto oficial, um código inexistente devolve 404 e um formato inválido devolve 400.
+
+## Backup
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile backup run --rm backup
+```
+
+O dump fica no volume `backup_data`. Agende a execução e copie os ficheiros para fora do servidor: backups do provedor podem desaparecer junto com a máquina.
+
+## Atualização e volta atrás
+
+- **Código:** gere imagens com outro `IMAGE_TAG`, carregue-as, mude a variável no `.env` e rode `up -d --no-build`. Para voltar, restaure o `IMAGE_TAG` anterior. Se houver migração nova, faça um dump antes.
+- **Dados:** faça um dump do banco atual, restaure o novo num banco vazio e reinicie a API. `usage_events` e `recados` só existem em produção; preserve-os.
+- **Nunca** use `docker compose down -v` em produção: ele apaga os volumes.
+
+Uso alto da conversa: [high-usage.md](./high-usage.md).

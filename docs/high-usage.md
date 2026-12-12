@@ -19,7 +19,7 @@ Passe para GPU se **duas ou três faturas seguidas** passarem de ~US$160–200, 
 
 ## Plano conciso: RunPod + o mesmo app
 
-A API já é agnóstica de fornecedor. O recurso Coolify na CX23 **não muda**. Só o destino de `GENERATION_*`.
+A API já é agnóstica de fornecedor. O servidor da aplicação **não muda**. Só o destino de `GENERATION_*`.
 
 1. Crie um volume de rede de 50–80 GB no RunPod e monte em `/root/.cache/huggingface`.
 2. Suba um pod **Community Cloud, 1× RTX 3090 24 GB**, imagem `vllm/vllm-openai:latest`, porta 8000.
@@ -34,7 +34,7 @@ A API já é agnóstica de fornecedor. O recurso Coolify na CX23 **não muda**. 
 --api-key 'chave-longa-do-vllm'
 ```
 
-4. No Environment do recurso Coolify:
+4. No `.env` de produção:
 
 ```bash
 GENERATION_API_URL=https://POD-8000.proxy.runpod.net/v1
@@ -50,4 +50,4 @@ PERGUNTAR_ENABLED=true
 
 Embeddings e rerank permanecem na OpenRouter (`google/gemini-embedding-001` e `jina/jina-reranker-v3.5`). Não coloque o reranker na GPU do gerador.
 
-Se Community ficar instável, o próximo degrau é RunPod Secure 3090 — ainda só geração, ainda o mesmo recurso Coolify.
+Se Community ficar instável, o próximo degrau é RunPod Secure 3090 — ainda só geração, ainda o mesmo servidor da aplicação.
