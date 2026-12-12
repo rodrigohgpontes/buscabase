@@ -4,7 +4,7 @@
 **Date:** 2026-08-20  
 **Corpus:** Base Nacional Comum Curricular (BNCC)
 
-Não há pilha “de notebook” e pilha “de produção”. Local e produção usam o mesmo Compose (Postgres/pgvector, app). Local termina em Caddy; produção no Coolify termina no Traefik (`coolify-proxy`). Embeddings, rerank e geração saem pela OpenRouter; as camadas continuam configuráveis (`EMBEDDING_*`, `RERANK_*`, `GENERATION_*`).
+Não há pilha “de notebook” e pilha “de produção”. Local e produção usam o mesmo Compose (Postgres/pgvector, app). Local termina em Caddy; produção termina no proxy reverso do servidor. Embeddings, rerank e geração saem pela OpenRouter; as camadas continuam configuráveis (`EMBEDDING_*`, `RERANK_*`, `GENERATION_*`).
 
 ---
 
@@ -20,7 +20,7 @@ Arquitetura **busca híbrida + rerank dedicado + geração opcional e fundamenta
 | Rerank | OpenRouter → **Jina `jina/jina-reranker-v3.5`** | Reranker dedicado multilingual; não usar o chat como juiz |
 | Geração (Perguntar) | OpenRouter → **DeepSeek `deepseek/deepseek-v4-flash`**, thinking **desligado** | Barato no início, OpenAI-compatível, suficiente para RAG com citação. `deepseek/deepseek-v4-pro` só se o eval de pt-BR e códigos exigir |
 | App | FastAPI + SvelteKit | Pipeline curto; sem LangChain no caminho da requisição |
-| Hospedagem | **Coolify** na CX23 partilhada com outros projetos. Ingest no notebook; Traefik já faz TLS. Sem GPU até a conta de geração justificar | Ver [docs/production.md](../docs/production.md) e [docs/high-usage.md](../docs/high-usage.md) |
+| Hospedagem | Docker Compose num servidor sem GPU, atrás de um proxy reverso com TLS. Ingest no notebook. Sem GPU até a conta de geração justificar | Ver [docs/production.md](../docs/production.md) e [docs/high-usage.md](../docs/high-usage.md) |
 
 **Não gere parágrafo em toda busca.** O padrão é **Buscar**. **Perguntar** é conversa com fontes, desligável.
 
@@ -46,7 +46,7 @@ Fonte curricular: releases `dados-*` de [bncc-dev/bncc-dados](https://github.com
 
 ```
                     ┌─────────────────────────────────────────┐
-                    │  Web + API (Coolify / Traefik, CPU)     │
+                    │  Web + API (Docker Compose, CPU)        │
                     │  busca, limites, cache HMAC             │
                     └───────────────┬─────────────────────────┘
                                     ▼
@@ -86,7 +86,7 @@ O Compose **é** o sistema. Sem segundo toolkit “quando crescer”.
 | Índice | Postgres 16 + pgvector + FTS + trigram |
 | Cache / fila | Redis |
 | Embed / rerank / generate | HTTP configurável |
-| TLS | Caddy no notebook; Traefik (Coolify) em produção |
+| TLS | Caddy no notebook; proxy reverso do servidor em produção |
 
 Não: Ollama, Chroma, BNCC de fixture no request path, LangChain como orquestrador.
 
@@ -106,7 +106,7 @@ Não: Ollama, Chroma, BNCC de fixture no request path, LangChain como orquestrad
 
 ## 7. Sequência
 
-1. Ingerir `dados-2026.07.1` no notebook e restaurar o dump no Postgres do recurso Coolify.
+1. Ingerir `dados-2026.07.1` no notebook e restaurar o dump no Postgres de produção.
 2. Por código (400 vs 404).
 3. Buscar: lexical, embeddings Gemini via OpenRouter, RRF, Jina via OpenRouter.
 4. Perguntar: DeepSeek flash via OpenRouter, thinking off, limites e flag desde o primeiro deploy.

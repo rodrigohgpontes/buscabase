@@ -28,7 +28,7 @@ app.include_router(router, prefix="/api")
 
 @app.middleware("http")
 async def restore_stripped_api_prefix(request: Request, call_next):
-    # O Traefik do Coolify (PathPrefix /api) remove o prefixo. As rotas do FastAPI ficam em /api.
+    # Alguns proxies reversos removem o prefixo /api. As rotas do FastAPI ficam em /api.
     path = request.scope.get("path") or ""
     if not path.startswith("/api"):
         request.scope["path"] = "/api" + (path if path.startswith("/") else f"/{path}")

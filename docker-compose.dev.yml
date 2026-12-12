@@ -1,4 +1,4 @@
-# Overlay for local iteration. Not used in Coolify.
+# Overlay for local iteration. Not used in production.
 #   make dev
 #
 # Bind-mounts source and runs uvicorn --reload + Vite. `make up` stays

@@ -75,5 +75,8 @@ blob-report/
 coverage/
 .lighthouseci/
 
+# Private notes and files for a specific deployment
+/deploy.local/
+
 # Cursor
 .cursor/

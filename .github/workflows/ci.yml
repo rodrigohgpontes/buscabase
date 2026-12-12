@@ -45,6 +45,7 @@ jobs:
       - name: Validate Compose and env example
         run: |
           docker compose --env-file .env.example -f docker-compose.yml config >/dev/null
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.prod.yml config >/dev/null
           test -f .env.example
           grep -q OPENROUTER_API_KEY .env.example
           grep -q EMBEDDING_MODEL .env.example

@@ -30,7 +30,7 @@ A navegação principal será mínima. A página inicial concentra a tarefa. **S
 - SSR para a primeira resposta e hidratação apenas do necessário;
 - pré-renderização das páginas públicas derivadas do snapshot fixado da BNCC;
 - FastAPI continua responsável pela busca, conversa, exportações e acesso aos dados;
-- Caddy no notebook (ou Traefik no Coolify em produção) entrega assets, aplica compressão e encaminha `/api`;
+- Caddy no notebook (ou o proxy reverso do servidor em produção) entrega assets, aplica compressão e encaminha `/api`;
 - CSS próprio com tokens; sem framework visual pesado e sem fonte web na primeira versão;
 - Vitest para unidades e Playwright + axe-core para fluxos, acessibilidade e regressão visual.
 

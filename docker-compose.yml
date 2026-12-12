@@ -5,7 +5,7 @@
 #   ingest    one-shot snapshot download + load + embed
 #   backup    Postgres dump
 #
-# Production on Coolify: docker-compose.coolify.yml (no Caddy).
+# Production: add docker-compose.prod.yml, behind an existing reverse proxy.
 
 name: buscabase
 

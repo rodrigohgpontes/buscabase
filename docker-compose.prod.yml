@@ -1,0 +1,30 @@
+# Overlay de produção, atrás de um proxy reverso que já existe no servidor.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build postgres redis api web
+#
+# API e site escutam só em 127.0.0.1. O proxy termina o TLS e envia
+# /api* para API_PORT e o resto para WEB_PORT. Guia: docs/production.md
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    logging: *logging
+
+  redis:
+    logging: *logging
+
+  api:
+    image: buscabase-api:${IMAGE_TAG:-latest}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    logging: *logging
+
+  web:
+    image: buscabase-web:${IMAGE_TAG:-latest}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    logging: *logging
